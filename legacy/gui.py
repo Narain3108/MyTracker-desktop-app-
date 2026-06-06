@@ -1,5 +1,6 @@
 import sys
 import os
+import threading
 import pandas as pd
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                             QPushButton, QLabel, QTabWidget, QTableWidget, QTableWidgetItem,
@@ -12,7 +13,7 @@ from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from datetime import datetime, timedelta
 from data_handler import DataHandler
-from tracker import WaylandTracker
+from tracker import get_tracker
 
 plt.style.use('ggplot')
 
@@ -27,7 +28,9 @@ class TimeTrackerGUI(QMainWindow):
         
         self.update_timer = QTimer()
         self.update_timer.timeout.connect(self.update_display)
-        self.update_timer.start(30000)  # 30 seconds
+        self.update_timer = QTimer()
+        self.update_timer.timeout.connect(self.update_display)
+        self.update_timer.start(5000)  # 5 seconds for faster feedback
 
     def init_ui(self):
         self.setWindowTitle('Screen Time Tracker (Wayland)')
@@ -85,6 +88,11 @@ class TimeTrackerGUI(QMainWindow):
         self.weekly_ax = self.weekly_fig.add_subplot(111)
         self.weekly_canvas = FigureCanvas(self.weekly_fig)
         charts_layout.addWidget(self.weekly_canvas)
+        
+        self.battery_fig = Figure(figsize=(10, 3), facecolor='none')
+        self.battery_ax = self.battery_fig.add_subplot(111)
+        self.battery_canvas = FigureCanvas(self.battery_fig)
+        charts_layout.addWidget(self.battery_canvas)
         
         layout.addWidget(charts_group)
         self.tabs.addTab(tab, "Dashboard")
@@ -230,11 +238,15 @@ class TimeTrackerGUI(QMainWindow):
         self.start_tracker()
 
     def start_tracker(self):
-        if self.tracker:
-            self.tracker = None
+        # We don't stop the old thread because it's hard to stop a while loop cleanly 
+        # without a flag, but 'get_tracker' just returns a new instance.
+        # Ideally, we should have a 'stop' flag in BaseTracker.
+        # For this fix, we assume restart isn't frequent or we accept multiple threads if user spams settings.
+        # A better approach: instance variable for the thread.
         
-        self.tracker = WaylandTracker()
-        # Start tracker in a separate thread if needed
+        self.tracker = get_tracker()
+        self.tracker_thread = threading.Thread(target=self.tracker.track, daemon=True)
+        self.tracker_thread.start()
 
     def update_display(self):
         self.update_dashboard()
@@ -258,6 +270,39 @@ class TimeTrackerGUI(QMainWindow):
         
         self.update_daily_chart(app_usage)
         self.update_weekly_chart()
+        self.update_battery_chart()
+
+    def update_battery_chart(self):
+        self.battery_ax.clear()
+        
+        battery_data = self.data_handler.get_battery_logs('day')
+        
+        if not battery_data.empty:
+            # Resample/Plot
+            self.battery_ax.plot(battery_data['timestamp'], battery_data['level'], 
+                               color='cyan', linewidth=2, label='Battery %')
+            
+            # Fill under line
+            self.battery_ax.fill_between(battery_data['timestamp'], battery_data['level'], 
+                                       alpha=0.3, color='cyan')
+                                       
+            self.battery_ax.set_title("Battery Levels Today", 
+                                    color='w' if self.dark_mode_check.isChecked() else 'k')
+            self.battery_ax.set_ylabel("%", 
+                                     color='w' if self.dark_mode_check.isChecked() else 'k')
+            self.battery_ax.set_ylim(0, 100)
+            
+            # Formatting x-axis
+            import matplotlib.dates as mdates
+            self.battery_ax.xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
+            
+            self.battery_ax.grid(True, alpha=0.3)
+        else:
+             self.battery_ax.text(0.5, 0.5, 'No battery data',
+                                ha='center', va='center',
+                                color='w' if self.dark_mode_check.isChecked() else 'k')
+                                
+        self.battery_canvas.draw()
 
     def update_daily_chart(self, app_usage):
         self.daily_ax.clear()

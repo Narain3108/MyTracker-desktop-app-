@@ -15,7 +15,8 @@ class DataHandler:
         default_data = {
             "app_usage": [],
             "screen_time": [],
-            "version": 3  # Wayland compatible version
+            "battery_logs": [],
+            "version": 4  # Hyprland + Battery support
         }
         default_config = {
             "app_limits": {},
@@ -75,6 +76,49 @@ class DataHandler:
         data['screen_time'].append(entry)
         with open(self.data_file, 'w') as f:
             json.dump(data, f, indent=2)
+
+    def save_battery_log(self, level, plugged, status):
+        data = self._load_data_file()
+        # Ensure key exists for older versions
+        if 'battery_logs' not in data:
+            data['battery_logs'] = []
+            
+        entry = {
+            "timestamp": datetime.now().isoformat(),
+            "level": level,
+            "plugged": plugged,
+            "status": status
+        }
+        data['battery_logs'].append(entry)
+        
+        # Keep logs manageable (last 7 days approx, assuming 5 min interval = ~2000 entries)
+        if len(data['battery_logs']) > 3000:
+            data['battery_logs'] = data['battery_logs'][-3000:]
+            
+        with open(self.data_file, 'w') as f:
+            json.dump(data, f, indent=2)
+
+    def get_battery_logs(self, period='day'):
+        data = self._load_data_file()
+        if 'battery_logs' not in data:
+            return pd.DataFrame(columns=['timestamp', 'level', 'plugged', 'status'])
+            
+        df = pd.DataFrame(data['battery_logs'])
+        if df.empty:
+            return pd.DataFrame(columns=['timestamp', 'level', 'plugged', 'status'])
+            
+        df['timestamp'] = pd.to_datetime(df['timestamp'])
+        
+        if period != 'all':
+            cutoff = {
+                'day': timedelta(days=1),
+                'week': timedelta(weeks=1),
+                'month': timedelta(days=30),
+            }.get(period, timedelta(days=1))
+            
+            df = df[df['timestamp'] >= (datetime.now() - cutoff)]
+            
+        return df
 
     def get_app_usage(self, period='day'):
         data = self._load_data_file()

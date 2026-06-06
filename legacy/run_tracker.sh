@@ -9,4 +9,5 @@ else
 fi
 
 # Run the tracker
-python3 main.py
+source venv/bin/activate
+python main.py
